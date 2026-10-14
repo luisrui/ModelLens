@@ -279,7 +279,7 @@ All hyperparameters live in YAML. Key knobs (see
 | `id_dropout_rate` | Probability of masking a learned model/dataset ID with `[UNK]`. |
 | `use_size_prior`, `use_family_prior` | Toggle the structural-prior head terms. |
 | `use_size_feature` | If `False`, drops the size embedding from both backbone and prior. |
-| `use_dataset_id_as_desp` | When `True`, the dataloader passes a global dataset id in the dataset-description slot, which the model intercepts to look up *both* a learned dataset embedding and a frozen description embedding. Required by ModelLens. |
+| `use_dataset_id_as_desp` | When `True`, the dataloader packs a global dataset ID together with the split's real description vector. The ID selects the learned embedding; unseen datasets use the trained `[UNK]` ID while retaining their own descriptions. Required by ModelLens. |
 | `lambda_list`, `lambda_pair`, `point_loss_weight` | Loss weights `λ_list`, `λ_pair`, `λ_point`. |
 | `tau` | Initial value of the learnable temperature `τ`. |
 | `topk` | List of `K` values for Hit@K / NDCG@K / Rec@K. |

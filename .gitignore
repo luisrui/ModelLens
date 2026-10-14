@@ -23,7 +23,7 @@ venv/
 .DS_Store
 
 # Data, checkpoints, logs (heavy + non-redistributable)
-data/
+/data/
 checkpoint/
 checkpoints/
 log/

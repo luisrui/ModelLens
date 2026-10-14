@@ -635,9 +635,9 @@ class ModelLens(MLPMetric):
       - s_residual: backbone(model_feats || dataset_feats || task || size || family || metric)
 
     Requires ``use_dataset_id_as_desp: True`` in config so that the data
-    pipeline passes global dataset IDs (as floats) in the ``dataset_desp`` slot.
-    The model intercepts these IDs to look up both a learned dataset-ID
-    embedding and a frozen dataset-description embedding.
+    pipeline passes ``[global dataset ID || description]`` in the
+    ``dataset_desp`` slot. The ID selects the learned embedding while the
+    description is consumed directly, including for unseen datasets.
     """
 
     def __init__(self, args):
@@ -717,8 +717,11 @@ class ModelLens(MLPMetric):
         num_datasets = int(getattr(args, "num_datasets", 100000))
         if self.use_dataset_id_emb:
             # Learned dataset-ID embedding (+1 slot for [UNK])
-            self.dataset_id_embedding = nn.Embedding(num_datasets + 2, self.dataset_id_emb_dim)
-            self.unk_dataset_id = num_datasets + 1
+            self.unk_dataset_id = int(getattr(args, "unknown_dataset_id", num_datasets + 1))
+            num_dataset_embeddings = max(num_datasets + 2, self.unk_dataset_id + 1)
+            self.dataset_id_embedding = nn.Embedding(
+                num_dataset_embeddings, self.dataset_id_emb_dim,
+            )
         else:
             self.dataset_id_embedding = None
             self.unk_dataset_id = 0
@@ -839,11 +842,9 @@ class ModelLens(MLPMetric):
 
     def _encode_dataset(self, dataset_desp: torch.Tensor) -> torch.Tensor:
         """
-        Convert raw ``dataset_desp`` (carrying global ds_id as a float)
-        into a rich dataset representation:  learned_id_emb || frozen_desc_emb.
-        Either component may be gated off by config flags. Always returns a
-        tensor whose width matches ``self.dataset_emb_dim`` so the backbone's
-        input dimension is stable across the configured flags.
+        Convert ``[global ds_id || description]`` into a rich dataset
+        representation. Legacy ID-only inputs still use the train-description
+        lookup matrix. Either component may be gated off by config flags.
         """
         B = dataset_desp.shape[0]
         device = dataset_desp.device
@@ -863,7 +864,15 @@ class ModelLens(MLPMetric):
             parts.append(self.dataset_id_embedding(ids_for_emb))             # [B, dataset_id_emb_dim]
 
         if self.use_dataset_desc_emb:
-            if self.dataset_desc_matrix.shape[0] > 0:
+            if dataset_desp.shape[1] > 1:
+                direct_desc = dataset_desp[:, 1:]
+                if direct_desc.shape[1] != self.dataset_desp_emb_dim:
+                    raise ValueError(
+                        "Packed dataset description has width "
+                        f"{direct_desc.shape[1]}, expected {self.dataset_desp_emb_dim}."
+                    )
+                parts.append(direct_desc)
+            elif self.dataset_desc_matrix.shape[0] > 0:
                 safe_ids = ds_ids.clamp(0, self.dataset_desc_matrix.shape[0] - 1)
                 parts.append(self.dataset_desc_matrix[safe_ids])              # [B, dataset_desp_emb_dim]
             else:

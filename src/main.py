@@ -139,6 +139,7 @@ def main(args):
     args.num_metrics = train_dataset.get_num_metrics() if hasattr(train_dataset, "get_num_metrics") else 1
     if getattr(args, "use_dataset_id_as_desp", False):
         args.num_datasets = train_dataset.get_num_global_datasets()
+        args.unknown_dataset_id = train_dataset.get_unknown_dataset_id()
     args.unknown_metric_id = getattr(train_dataset, "metric2id", {}).get("unknown_metric", 0)
     # Size buckets are needed whenever the size embedding is used — either by
     # the prior head (use_size_prior) or by the backbone (use_size_feature,
