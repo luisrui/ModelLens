@@ -309,7 +309,7 @@ If you find ModelLens useful in your research, please cite:
 ```bibtex
 @inproceedings{cai2026modellens,
   title={ModelLens: Finding the Best for Your Task from Myriads of Models},
-  author={Cai, Rui and Mo, Weijie Jacky and Wen, Xiaofei and Ma, Qiyao and Zhu, Wenhui and Chen, Xiwen and Chen, Muhao and Zhao, Zhe},
+  author={Cai, Rui and Mo, Wenjie Jacky and Wen, Xiaofei and Ma, Qiyao and Zhu, Wenhui and Chen, Xiwen and Chen, Muhao and Zhao, Zhe},
   booktitle={Advances in Neural Information Processing Systems (NeurIPS)},
   year={2026}
 }
