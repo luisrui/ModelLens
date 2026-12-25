@@ -53,7 +53,7 @@ def _init_distributed(args) -> None:
 def _make_logger(log_file: str, is_main: bool) -> logging.Logger:
     if is_main:
         return setup_logger(log_file)
-    logger = logging.getLogger(f"two_tower.rank_non_main")
+    logger = logging.getLogger("modellens.rank_non_main")
     logger.handlers = []
     logger.propagate = False
     logger.addHandler(logging.NullHandler())

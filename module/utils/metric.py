@@ -6,6 +6,8 @@ import scipy.stats
 from pathlib import Path
 import re
 
+from module.data.dataset import _pack_dataset_input
+
 
 TAU_AGGREGATIONS = ("macro", "size_weighted")
 
@@ -462,7 +464,10 @@ def evaluate_ranking_mlp_fixed_backbones(
         ds_id = _resolve_dataset_id(ds, ds_lookup_name)
         if ds_id is None:
             continue
-        ds_emb = torch.tensor(ds.dataset_vecs[ds_id], dtype=torch.float, device=device).unsqueeze(0)
+        ds_emb = torch.tensor(
+            _pack_dataset_input(ds.dataset_vecs, getattr(ds, "dataset_desc_vecs", None), ds_id),
+            dtype=torch.float, device=device
+        ).unsqueeze(0)
         if getattr(ds, "use_ms_spider_repr", False):
             ms_repr = ds.ms_repr_by_dsid.get(ds_id, None)
             ms_repr_batch = ms_repr.to(device).unsqueeze(0) if ms_repr is not None else None
@@ -715,7 +720,10 @@ def evaluate_ranking_mlp_target_models_all_datasets(
         if ds_id is None:
             continue
 
-        ds_emb = torch.tensor(ds.dataset_vecs[ds_id], dtype=torch.float, device=device).unsqueeze(0)
+        ds_emb = torch.tensor(
+            _pack_dataset_input(ds.dataset_vecs, getattr(ds, "dataset_desc_vecs", None), ds_id),
+            dtype=torch.float, device=device
+        ).unsqueeze(0)
         if getattr(ds, "use_ms_spider_repr", False):
             ms_repr = ds.ms_repr_by_dsid.get(ds_id, None)
             ms_repr_batch = ms_repr.to(device).unsqueeze(0) if ms_repr is not None else None
@@ -900,7 +908,8 @@ def evaluate_ranking_mlp(
         if ds_id is None:
             continue
         ds_emb = torch.tensor(
-            ds.dataset_vecs[ds_id], dtype=torch.float, device=device
+            _pack_dataset_input(ds.dataset_vecs, getattr(ds, "dataset_desc_vecs", None), ds_id),
+            dtype=torch.float, device=device
         ).unsqueeze(0)  # [1, D]
         if getattr(ds, "use_ms_spider_repr", False):
             ms_repr = ds.ms_repr_by_dsid.get(ds_id, None)
@@ -1008,90 +1017,6 @@ def evaluate_ranking_mlp(
         
     return summary, per_dataset_stats
     
-@torch.no_grad()
-def evaluate_ranking_two_tower(
-    model, 
-    data_loader, 
-    device, 
-    topk: int = 10,
-    margin_eps: float = 0.02):
-    """
-    For each dataset in valid_data_loader.dataset, compute a score for every model,
-    rank models by the score, and compare with ground-truth ranking aggregated from
-    triplet metric values. Returns summary and per-dataset results.
-    """
-    model.eval()
-    ds = data_loader.dataset  
-    # Build GT per-dataset model value (mean) -> ranks
-    origin = ds.origin_data  # pandas DataFrame with columns: dataset, model, value
-    per_ds_group = list(origin.groupby("dataset", sort=False))
-
-    WTAU, NDCG, HIT = [], [], []
-    per_dataset_stats: Dict[str, Dict[str, Any]] = {}
-
-    all_model_names = list(ds.model2id.keys())
-    all_model_size_ids = _build_all_model_size_ids(ds, all_model_names, device)
-    for ds_name, g in per_ds_group:
-        g = g.dropna(subset=["value"]).groupby("model", as_index=False)["value"].mean()
-        if len(g) < 2:
-            continue
-
-        # GT arrays aligned by model ids that appear in GT for this dataset
-        gt_model_names = g["model"].tolist()
-        gt_model_ids = [ds.model2id[m] for m in gt_model_names if m in ds.model2id]
-        if len(gt_model_ids) < 2:
-            continue
-
-        gt_values = g.set_index("model").loc[[ds.id2model[mid] for mid in gt_model_ids], "value"].to_numpy()
-        gt_ranks = _to_rank(gt_values, descending=True)
-
-        # Pred scores for ALL models for this dataset, then subset to GT ids
-        ds_id = _resolve_dataset_id(ds, ds_name)
-        if ds_id is None:
-            continue
-        ds_emb = torch.tensor(ds.dataset_vecs[ds_id], dtype=torch.float, device=device).unsqueeze(0)
-        
-        scores_all = model.score_matrix(ds_emb, all_model_names, all_model_size_ids).detach().cpu().numpy().squeeze()
-        
-        pred_scores = scores_all[gt_model_ids]
-        pred_ranks = _to_rank(pred_scores, descending=True)
-        
-        # Calculate the metrics
-        wtau = _weighted_tau(gt_values, pred_scores)
-        # pacc = _pair_accuracy(gt_values, pred_scores, margin_eps=margin_eps)
-        ndcg = _ndcg_at_k(gt_values, pred_scores, topk)
-        hitk  = _topk_hit(gt_values, pred_scores, topk)
-        
-        per_dataset_stats[ds_name] = {
-            "num_models": int(len(g)),
-            "weightedtau": None if wtau is None else float(wtau),
-            # "pair_accuracy": None if (pacc is np.nan) else float(pacc),
-            f"ndcg@{topk}": float(ndcg),
-            f"hit@{topk}": float(hitk),
-            "aligned": pd.DataFrame({
-                "model": gt_model_names,
-                "true": gt_values,
-                "true_rank": gt_ranks,
-                "pred": pred_scores,
-                "pred_rank": pred_ranks,
-                "rank_diff": gt_ranks - pred_ranks,     
-            }).sort_values(["pred_rank", "true_rank"])
-        }
-        
-        if wtau is not None and not np.isnan(wtau): WTAU.append(float(wtau))
-        # if not np.isnan(pacc): PACC.append(float(pacc))
-        if not np.isnan(ndcg): NDCG.append(float(ndcg))
-        if not np.isnan(hitk): HIT.append(float(hitk))
-    
-    summary = {
-        "datasets_evaluated": len(per_dataset_stats),
-        "mean_weighted_tau": float(np.mean(WTAU)) if WTAU else float("nan"),
-        # "mean_pairacc": float(np.mean(PACC)) if PACC else float("nan"),
-        f"mean_ndcg@{topk}": float(np.mean(NDCG)) if NDCG else float("nan"),
-        f"mean_hit@{topk}": float(np.mean(HIT)) if HIT else float("nan"),
-    }
-    return summary, per_dataset_stats
-
 def _to_rank(values: np.ndarray, descending: bool = True) -> np.ndarray:
     order = np.argsort(-values) if descending else np.argsort(values)
     ranks = np.empty_like(order)

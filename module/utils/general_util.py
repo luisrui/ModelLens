@@ -35,7 +35,7 @@ class TqdmHandler(logging.StreamHandler):
             
 
 def setup_logger(log_path: str, level=logging.INFO) -> logging.Logger:
-    logger = logging.getLogger("two_tower")
+    logger = logging.getLogger("modellens")
     logger.setLevel(level)
     logger.propagate = False  # prevent duplicate printing
 

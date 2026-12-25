@@ -139,5 +139,39 @@ class EvaluatorTest(unittest.TestCase):
             self.assertEqual(next(iter(stats.values()))["num_models"], 8)
 
 
+class DatasetDescriptionTest(unittest.TestCase):
+    def test_evaluators_pass_the_real_description_to_the_model(self):
+        names = ["backbonea", "backboneb"]
+        loader = _loader(names, {"new": {0: 2.0, 1: 1.0}})
+        loader.dataset.dataset_vecs = np.array([[7.0]], dtype=np.float32)  # [UNK] dataset ID
+        loader.dataset.dataset_desc_vecs = np.array([[0.25, 0.5]], dtype=np.float32)
+        seen = []
+
+        class Recorder(_FakeModel):
+            def score_matrix(self, task_ids, ds_emb, *a, **k):
+                seen.append(ds_emb)
+                return super().score_matrix(task_ids)
+
+            def __call__(self, task_ids, ds_emb, *a, **k):
+                seen.append(ds_emb)
+                return super().__call__(task_ids, ds_emb, *a, **k)
+
+        args = (Recorder([2, 1]), loader, "cpu", [1])
+        with mock.patch.object(metric, "_load_target_backbones", return_value=names), \
+                mock.patch.object(metric, "_load_target_models_generic", return_value=names):
+            runs = {
+                "main": lambda: metric.evaluate_ranking_mlp(*args),
+                "fixed": lambda: metric.evaluate_ranking_mlp_fixed_backbones(*args, "unused"),
+                "target": lambda: metric.evaluate_ranking_mlp_target_models_all_datasets(*args, "unused"),
+            }
+            for name, run in runs.items():
+                with self.subTest(evaluator=name):
+                    seen.clear()
+                    run()
+                    self.assertEqual(len(seen), 1)
+                    for row in seen[0].tolist():
+                        self.assertEqual(row, [7.0, 0.25, 0.5])
+
+
 if __name__ == "__main__":
     unittest.main()

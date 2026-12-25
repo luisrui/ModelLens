@@ -6,7 +6,7 @@ MODEL_ALIASES: Dict[str, str] = {}  # alias -> canonical name
 
 def register_model(name: str, aliases: list[str] | None = None):
     """
-    Usage: @register_model("TwoTowerRecModel_ModelName", aliases=["name_only","tw_name"])
+    Usage: @register_model("ModelLens", aliases=["MLPMetricFull"])
     """
     def deco(cls: Type):
         key = name.strip()
