@@ -207,11 +207,13 @@ def train_mlp(
                     target_datasets=getattr(args, "val_target_datasets", None),
                     task_name=getattr(args, "val_target_task", "Image Classification"),
                     strict_target_datasets=getattr(args, "val_target_datasets_strict", False),
+                    require_all_candidates=getattr(args, "fixed_backbones_require_all", True),
                 )
                 summary_fixed = summary
             else:
                 summary, per_dataset_stats = evaluate_ranking_mlp(
-                    model, valid_data_loader, args.device, topk_list
+                    model, valid_data_loader, args.device, topk_list,
+                    tau_aggregation=getattr(args, "tau_aggregation", "macro"),
                 )
             logger.info("\n" + format_eval_summary(summary, topk_list, tag="Valid", epoch=epoch))
             if "target_datasets_requested" in summary:
@@ -223,7 +225,8 @@ def train_mlp(
                     f"covered={cov} missing_list={miss}"
                 )
 
-            judge_score = 1.0 * summary["mean_weighted_tau"]
+            # The fixed-backbone protocol reports standard tau, all others weighted tau.
+            judge_score = summary["mean_kendall_tau" if "mean_kendall_tau" in summary else "mean_weighted_tau"]
 
             if run is not None:
                 try:
@@ -248,11 +251,12 @@ def train_mlp(
                         target_datasets=ic8x10_target_datasets,
                         task_name=ic8x10_task_name,
                         strict_target_datasets=getattr(args, "ic8x10_target_datasets_strict", False),
+                        require_all_candidates=getattr(args, "fixed_backbones_require_all", True),
                     )
-                ic8x10_score = float(summary_fixed["mean_weighted_tau"])
+                ic8x10_score = float(summary_fixed["mean_kendall_tau"])
                 logger.info(
                     f"[Valid-IC8x10] epoch={epoch} datasets={summary_fixed.get('datasets_evaluated', 0)} "
-                    f"mean_weighted_tau={ic8x10_score:.4f}"
+                    f"mean_kendall_tau={ic8x10_score:.4f}"
                 )
                 if run is not None:
                     try:
@@ -356,7 +360,8 @@ def test_mlp(args, model, data_loader, logger, mode: str = "in-domain", procedur
                 model,
                 data_loader,
                 args.device,
-                topk_list=topk_list
+                topk_list=topk_list,
+                tau_aggregation=getattr(args, "tau_aggregation", "macro"),
             )
     logger.info("\n" + format_eval_summary(summary, topk_list, tag="Test"))
     

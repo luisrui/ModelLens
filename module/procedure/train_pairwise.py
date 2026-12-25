@@ -114,7 +114,10 @@ def train_mlp_pairPointwise(args, model, train_data_loader, valid_data_loader, c
         
         # Evaluate the model on the validation set using weighted Kendall's tau
         if (epoch % getattr(args, 'eval_every', 1) == 0) and (valid_data_loader is not None):
-            summary, per_dataset_stats = evaluate_ranking_mlp(model, valid_data_loader, args.device, topk_list)
+            summary, per_dataset_stats = evaluate_ranking_mlp(
+                model, valid_data_loader, args.device, topk_list,
+                tau_aggregation=getattr(args, "tau_aggregation", "macro"),
+            )
             logger.info("\n" + format_eval_summary(summary, topk_list, tag="Valid", epoch=epoch))
             judge_score = 1 * summary["mean_weighted_tau"]
             
@@ -260,7 +263,10 @@ def train_mlp_pairwise(args, model, train_data_loader, valid_data_loader, criter
         
         # Evaluate the model on the validation set using weighted Kendall's tau
         if (epoch % getattr(args, 'eval_every', 1) == 0) and (valid_data_loader is not None):
-            summary, per_dataset_stats = evaluate_ranking_mlp(model, valid_data_loader, args.device, topk_list)
+            summary, per_dataset_stats = evaluate_ranking_mlp(
+                model, valid_data_loader, args.device, topk_list,
+                tau_aggregation=getattr(args, "tau_aggregation", "macro"),
+            )
             logger.info("\n" + format_eval_summary(summary, topk_list, tag="Valid", epoch=epoch))
             judge_score = 1 * summary["mean_weighted_tau"]
             

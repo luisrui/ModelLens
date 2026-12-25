@@ -7,6 +7,60 @@ from pathlib import Path
 import re
 
 
+TAU_AGGREGATIONS = ("macro", "size_weighted")
+
+
+def _weighted_tau(gt_values: np.ndarray, pred_scores: np.ndarray) -> float:
+    """Top-weighted Kendall tau; the ground-truth ranking sets the importance.
+
+    Same computation as Model Spider (``measure_test`` in its utils.py):
+    ``weightedtau(labels, outputs, rank=None)`` with larger = better.
+
+    Takes raw scores (higher = better), not 0-based ranks: with ``rank=None``
+    scipy gives the largest inputs the most weight, so passing ranks where
+    0 = best would emphasise the worst models instead of the best ones.
+    Ties are handled by scipy rather than being given an arbitrary order.
+
+    Returns NaN if all true values are equal (there is no ranking to recover)
+    and 0 if all predictions are equal.
+    """
+    gt = np.asarray(gt_values, dtype=float)
+    pred = np.asarray(pred_scores, dtype=float)
+    if len(gt) < 2 or np.ptp(gt) == 0:
+        return float("nan")
+    if np.ptp(pred) == 0:
+        return 0.0
+    return float(scipy.stats.weightedtau(gt, pred, rank=None)[0])
+
+
+def _kendall_tau_b(gt_values: np.ndarray, pred_scores: np.ndarray) -> float:
+    """Standard (unweighted) Kendall tau-b, with the conventions of _weighted_tau."""
+    gt = np.asarray(gt_values, dtype=float)
+    pred = np.asarray(pred_scores, dtype=float)
+    if len(gt) < 2 or np.ptp(gt) == 0:
+        return float("nan")
+    if np.ptp(pred) == 0:
+        return 0.0
+    return float(scipy.stats.kendalltau(gt, pred, variant="b")[0])
+
+
+def _aggregate_tau(taus: List[float], num_models: List[int], aggregation: str = "macro") -> float:
+    """Average per-group taus, ignoring NaN.
+
+    ``macro``: every group counts equally (the reported metric).
+    ``size_weighted``: groups count by their number of model pairs, M(M-1)/2.
+    """
+    if aggregation not in TAU_AGGREGATIONS:
+        raise ValueError(f"tau_aggregation must be one of {TAU_AGGREGATIONS}, got {aggregation!r}")
+    t = np.asarray(taus, dtype=float)
+    m = np.asarray(num_models, dtype=float)
+    ok = np.isfinite(t)
+    if not ok.any():
+        return float("nan")
+    weights = None if aggregation == "macro" else (m * (m - 1) / 2)[ok]
+    return float(np.average(t[ok], weights=weights))
+
+
 def _unwrap_model(model):
     return model.module if hasattr(model, "module") else model
 
@@ -300,10 +354,16 @@ def evaluate_ranking_mlp_fixed_backbones(
     target_datasets: List[str] | None = None,
     task_name: str = "Image Classification",
     strict_target_datasets: bool = False,
+    require_all_candidates: bool = True,
 ):
     """
     Validation for product tuning:
     evaluate only fixed backbone set (e.g. 10 pretrain models) on fixed datasets.
+
+    Reports the standard Kendall tau-b (``kendalltau`` / ``mean_kendall_tau``).
+    Every group must have ground truth for the whole pool, otherwise taus are
+    not comparable across datasets; ``require_all_candidates=False`` evaluates
+    on the available subset instead.
     """
     model.eval()
     ds = data_loader.dataset
@@ -385,6 +445,12 @@ def evaluate_ranking_mlp_fixed_backbones(
 
         # keep fixed order from target list, but only use tokens existing in GT
         cur_tokens = [t for t in target_tokens if t in gt_map]
+        if require_all_candidates and len(cur_tokens) != len(target_tokens):
+            missing_gt = [t for t in target_tokens if t not in gt_map]
+            raise ValueError(
+                f"Expected {len(target_tokens)} candidates with ground truth on "
+                f"dataset={ds_name!r} metric={metric_name!r}, got {len(cur_tokens)}; missing: {missing_gt}"
+            )
         gt_values = np.asarray([gt_map[t] for t in cur_tokens], dtype=float)
         gt_ranks = _to_rank(gt_values, descending=True)
 
@@ -453,7 +519,7 @@ def evaluate_ranking_mlp_fixed_backbones(
         else:
             pred_scores = model_out.detach().cpu().numpy()
         pred_ranks = _to_rank(pred_scores, descending=True)
-        tau_fused = scipy.stats.weightedtau(gt_ranks, pred_ranks, rank=None).correlation
+        tau_fused = _kendall_tau_b(gt_values, pred_scores)
 
         aligned_df = pd.DataFrame(
             {
@@ -467,7 +533,7 @@ def evaluate_ranking_mlp_fixed_backbones(
         ).sort_values(["pred_rank", "true_rank"])
         stats = {
             "num_models": int(len(cur_tokens)),
-            "weightedtau": None if tau_fused is None else float(tau_fused),
+            "kendalltau": tau_fused,
             "aligned": aligned_df,
         }
         for k in topk_list:
@@ -490,12 +556,12 @@ def evaluate_ranking_mlp_fixed_backbones(
                     RECALL[k].append(float(recall_k))
                 COUNT[k] += 1
         per_dataset_stats[(task_name, ds_lookup_name)] = stats
-        if tau_fused is not None and not np.isnan(tau_fused):
-            taus_fused.append(float(tau_fused))
+        if np.isfinite(tau_fused):
+            taus_fused.append(tau_fused)
 
     summary = {
         "datasets_evaluated": len(per_dataset_stats),
-        "mean_weighted_tau": float(np.mean(taus_fused)) if taus_fused else float("nan"),
+        "mean_kendall_tau": float(np.mean(taus_fused)) if taus_fused else float("nan"),
         "eval_protocol": "fixed_backbones",
         "target_models_file": str(target_models_file),
     }
@@ -679,7 +745,7 @@ def evaluate_ranking_mlp_target_models_all_datasets(
         )
         pred_scores = scores_all[target_mids_sorted]
         pred_ranks = _to_rank(pred_scores, descending=True)
-        tau = scipy.stats.weightedtau(gt_ranks, pred_ranks, rank=None).correlation
+        tau = _weighted_tau(gt_values, pred_scores)
 
         num_models = len(target_mids_sorted)
         per_ds_ndcg = {}
@@ -750,15 +816,19 @@ def evaluate_ranking_mlp(
     model,
     data_loader,
     device,
-    topk_list
+    topk_list,
+    tau_aggregation: str = "macro",
 ):
     """
     Evaluate (task-wise full model ranking):
       1) Build the cache for all models (name/ID encoding, size embedding, log q_s)
       2) For each dataset t, compute scores_all[t, :] = \tilde{s}(m,t)
       3) Align with GT (aggregated value), compute ranking metrics
+    tau_aggregation: how per-group weighted taus are averaged, see _aggregate_tau.
     Return: summary, per_dataset_stats
     """
+    if tau_aggregation not in TAU_AGGREGATIONS:
+        raise ValueError(f"tau_aggregation must be one of {TAU_AGGREGATIONS}, got {tau_aggregation!r}")
     model.eval()
     ds = data_loader.dataset  
 
@@ -769,7 +839,7 @@ def evaluate_ranking_mlp(
         per_td_group = list(origin.groupby(["task", "dataset"], sort=False))
 
     per_dataset_stats = {}
-    WTAU_weighted_sum, WTAU_weighted_pairs = 0.0, 0
+    group_taus, group_sizes = [], []
     NDCG = {k: [] for k in topk_list}
     HIT = {k: [] for k in topk_list}
     RECALL = {k: [] for k in topk_list}
@@ -866,7 +936,7 @@ def evaluate_ranking_mlp(
         pred_scores = scores_all[gt_model_ids]
         pred_ranks = _to_rank(pred_scores, descending=True)
 
-        tau = scipy.stats.weightedtau(gt_ranks, pred_ranks, rank=None).correlation
+        tau = _weighted_tau(gt_values, pred_scores)
         
         per_ds_ndcg = {}
         per_ds_hit = {}
@@ -921,20 +991,13 @@ def evaluate_ranking_mlp(
 
         per_dataset_stats[(task_name, ds_lookup_name)] = stats
 
-        if tau is not None and not np.isnan(tau):
-            n_pairs = num_models * (num_models - 1) // 2
-            WTAU_weighted_sum += float(tau) * n_pairs
-            WTAU_weighted_pairs += n_pairs
-    
-    mean_tau_weighted = (
-        float(WTAU_weighted_sum / WTAU_weighted_pairs)
-        if WTAU_weighted_pairs > 0
-        else float("nan")
-    )
-        
+        group_taus.append(tau)
+        group_sizes.append(num_models)
+
     summary = {
         "datasets_evaluated": len(per_dataset_stats),
-        "mean_weighted_tau": mean_tau_weighted,
+        "mean_weighted_tau": _aggregate_tau(group_taus, group_sizes, tau_aggregation),
+        "tau_aggregation": tau_aggregation,
     }
 
     for k in topk_list:
@@ -994,7 +1057,7 @@ def evaluate_ranking_two_tower(
         pred_ranks = _to_rank(pred_scores, descending=True)
         
         # Calculate the metrics
-        wtau = scipy.stats.weightedtau(gt_ranks, pred_ranks, rank=None).correlation
+        wtau = _weighted_tau(gt_values, pred_scores)
         # pacc = _pair_accuracy(gt_values, pred_scores, margin_eps=margin_eps)
         ndcg = _ndcg_at_k(gt_values, pred_scores, topk)
         hitk  = _topk_hit(gt_values, pred_scores, topk)

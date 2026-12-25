@@ -6,7 +6,12 @@ def get_dataset_and_dataloader(args: Any):
     use_distributed = bool(getattr(args, "use_ddp", False)) and bool(getattr(args, "is_distributed", False))
     ood_mode = str(getattr(args, "ood_split_mode", "test"))
     val_mode = str(getattr(args, "val_split_mode", "val"))
-    test_mode = str(getattr(args, "test_split_mode", "val"))
+    test_mode = str(getattr(args, "test_split_mode", "test"))
+    if test_mode == val_mode and bool(getattr(args, "is_train", True)):
+        raise ValueError(
+            f"val_split_mode and test_split_mode are both {val_mode!r}: the checkpoint would be "
+            "selected and evaluated on the same data. Set test_split_mode to a held-out split."
+        )
     num_workers = int(getattr(args, "num_workers", 8))
     pin_memory = bool(getattr(args, "pin_memory", True))
     persistent_workers = getattr(args, "persistent_workers", None)

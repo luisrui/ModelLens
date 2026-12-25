@@ -121,7 +121,8 @@ def train_mlp_listPointwise(args, model, train_data_loader, valid_data_loader, c
             
         if (epoch % getattr(args, 'eval_every', 1) == 0) and (valid_data_loader is not None):
             summary, per_dataset_stats = evaluate_ranking_mlp(
-                model, valid_data_loader, args.device, topk_list
+                model, valid_data_loader, args.device, topk_list,
+                tau_aggregation=getattr(args, "tau_aggregation", "macro"),
             )
             logger.info("\n" + format_eval_summary(summary, topk_list, tag="Valid", epoch=epoch))
 
@@ -254,7 +255,8 @@ def train_mlp_listwise(args, model, train_data_loader, valid_data_loader, criter
 
         if (epoch % getattr(args, 'eval_every', 1) == 0) and (valid_data_loader is not None):
             summary, per_dataset_stats = evaluate_ranking_mlp(
-                model, valid_data_loader, args.device, topk_list
+                model, valid_data_loader, args.device, topk_list,
+                tau_aggregation=getattr(args, "tau_aggregation", "macro"),
             )
             logger.info("\n" + format_eval_summary(summary, topk_list, tag="Valid-Listwise", epoch=epoch))
 

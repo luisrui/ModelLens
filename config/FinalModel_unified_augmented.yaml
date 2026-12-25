@@ -15,7 +15,8 @@ pin_memory: False
 persistent_workers: False
 data_name: unified_augmented
 ood_split_mode: new_dataset_evaluation
-test_split_mode: val
+val_split_mode: val
+test_split_mode: test
 seed: 2025
 
 # Wandb Setting
@@ -77,6 +78,7 @@ dropout_rate: 0.02
 id_dropout_rate: 0.1
 
 # Evaluation Setting
+tau_aggregation: macro  # macro | size_weighted
 topk: [1, 10, 30, 50]
 margin_eps: 0.02
 val_eval_target_models_all_datasets: False

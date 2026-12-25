@@ -93,16 +93,17 @@ def format_eval_summary(summary: dict, topk_list, tag: str = "Test", epoch: int 
     epoch: If it is validation stage, you can pass epoch, display on the first line; if it is test stage, you can pass None.
     """
     lines = []
+    tau_key = "mean_kendall_tau" if "mean_kendall_tau" in summary else "mean_weighted_tau"
 
     # Top overview line
     if epoch is not None:
         head = (f"[{tag}] epoch={epoch}  "
                 f"datasets={summary.get('datasets_evaluated', 'NA')}  "
-                f"mean_weighted_tau={summary.get('mean_weighted_tau', float('nan')):.4f}")
+                f"{tau_key}={summary.get(tau_key, float('nan')):.4f}")
     else:
         head = (f"[{tag}]  "
                 f"datasets={summary.get('datasets_evaluated', 'NA')}  "
-                f"mean_weighted_tau={summary.get('mean_weighted_tau', float('nan')):.4f}")
+                f"{tau_key}={summary.get(tau_key, float('nan')):.4f}")
     lines.append(head)
 
     # Table header

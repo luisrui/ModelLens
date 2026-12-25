@@ -19,7 +19,9 @@ data_name: unified_augmented_familysplit_modern
 # Family-holdout test IS our OOD signal; reuse the same split for the
 # loader's ood_mode slot so we don't need a separate new-dataset dir.
 ood_split_mode: test
-test_split_mode: val
+val_split_mode: val
+test_split_mode: test
+tau_aggregation: macro  # macro | size_weighted
 seed: 2025
 
 # Wandb

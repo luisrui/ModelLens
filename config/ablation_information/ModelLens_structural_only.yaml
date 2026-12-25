@@ -20,7 +20,9 @@ pin_memory: False
 persistent_workers: False
 data_name: unified_augmented
 ood_split_mode: new_dataset_evaluation
-test_split_mode: val
+val_split_mode: val
+test_split_mode: test
+tau_aggregation: macro  # macro | size_weighted
 seed: 2025
 
 # Wandb
